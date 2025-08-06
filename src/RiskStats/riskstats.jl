@@ -212,38 +212,57 @@ end
 
 
 #Calculation of Risk Metrics
-"""
-    aggRisk(df, aggLevel::Vector{Symbol})
 
-Aggregates risk statistics in the given DataFrame `df` at the specified aggregation levels.
+#
+"""
+    aggRisk(df, aggLevel::Vector{Symbol}; metrics=[...])
+
+Aggregate risk statistics in the given DataFrame `df` at the specified aggregation levels, with user-specified metrics and optional percentage columns.
 
 # Arguments
 - `df`: A `DataFrame` containing risk data to be aggregated.
 - `aggLevel`: A vector of `Symbol`s specifying the columns to group by for aggregation.
+- `metrics`: A vector of tuples `(colname, func, pctflag)` where:
+    - `colname`: Symbol for the output column name
+    - `func`: Function to apply to the `:pnl` column (e.g., `x -> VaR(x, alpha=0.05)`)
+    - `pctflag`: Boolean, if true, also create a percentage column (e.g., `:VaR95_Pct`)
 
 # Returns
-- A `DataFrame` with risk statistics aggregated at the specified levels.
+- A `DataFrame` with risk statistics aggregated at the specified levels, including any requested percentage columns.
 
 # Example
+aggRisk(df, [:portfolio, :asset]; metrics=[
+    (:VaR90, x -> VaR(x, alpha=0.10), true),
+    (:VaR95, x -> VaR(x, alpha=0.05), true),
+    (:ES95, x -> ES(x, alpha=0.05), true),
+    (:mean, mean, false)
+])
 """
-function aggRisk(df,aggLevel::Vector{Symbol})
+function aggRisk(df, aggLevel::Vector{Symbol};
+                 metrics=[
+                     (:VaR95, x -> VaR(x, alpha=0.05), true),
+                     (:ES95, x -> ES(x, alpha=0.05), true),
+                     (:VaR99, x -> VaR(x, alpha=0.01), true),
+                     (:ES99, x -> ES(x, alpha=0.01), true),
+                     (:Standard_Dev, std, false),
+                     (:min, x -> extrema(x)[1], false),
+                     (:max, x -> extrema(x)[2], false),
+                     (:mean, mean, false)
+                 ])
     gdf = []
     isFinal = true
 
     if !isempty(aggLevel)
         isFinal = false
-        gdf = groupby(df,vcat(aggLevel,[:iteration]))
-
+        gdf = groupby(df, vcat(aggLevel, [:iteration]))
         agg = combine(gdf,
             :currentValue => sum => :currentValue,
             :simulatedValue => sum => :simulatedValue,
             :pnl => sum => :pnl
         )
-        
-        gdf = groupby(agg,aggLevel)
+        gdf = groupby(agg, aggLevel)
     else
-        gdf = groupby(df,[:iteration])
-
+        gdf = groupby(df, [:iteration])
         gdf = combine(gdf,
             :currentValue => sum => :currentValue,
             :simulatedValue => sum => :simulatedValue,
@@ -251,28 +270,31 @@ function aggRisk(df,aggLevel::Vector{Symbol})
         )
     end
 
-    risk = combine(gdf, 
-        :currentValue => (x-> first(x,1)) => :currentValue,
-        :pnl => (x -> VaR(x,alpha=0.05)) => :VaR95,
-        :pnl => (x -> ES(x,alpha=0.05)) => :ES95,
-        :pnl => (x -> VaR(x,alpha=0.01)) => :VaR99,
-        :pnl => (x -> ES(x,alpha=0.01)) => :ES99,
-        :pnl => std => :Standard_Dev,
-        :pnl => (x -> [extrema(x)]) => [:min, :max],
-        :pnl => mean => :mean
-    )
-    risk[!,:VaR95_Pct] =  risk.VaR95 ./ risk.currentValue
-    risk[!,:VaR99_Pct] =  risk.VaR99 ./ risk.currentValue
-    risk[!,:ES95_Pct] =  risk.ES95 ./ risk.currentValue
-    risk[!,:ES99_Pct] =  risk.ES99 ./ risk.currentValue
+    # Build combine arguments dynamically
+    combine_args = [(:currentValue => (x -> first(x, 1)) => :currentValue)]
+    pct_cols = Symbol[]
+    for metric in metrics
+        colname, func, pctflag = metric
+        push!(combine_args, :pnl => func => colname)
+        if pctflag
+            push!(pct_cols, colname)
+        end
+    end
+
+    risk = combine(gdf, combine_args...)
+
+    # Add percentage columns for flagged metrics
+    for col in pct_cols
+        risk[!, Symbol(col, :_Pct)] = risk[!, col] ./ risk.currentValue
+    end
 
     if isFinal
         return risk
     else
         n = length(aggLevel)
-        uplevel = aggRisk(df,aggLevel[1:(n-1)])
-        uplevel[!,aggLevel[n]] .= "Total"
-        return append!(risk,uplevel)
+        uplevel = aggRisk(df, aggLevel[1:(n-1)]; metrics=metrics)
+        uplevel[!, aggLevel[n]] .= "Total"
+        return append!(risk, uplevel)
     end
 end
 
