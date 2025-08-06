@@ -150,6 +150,7 @@ DataFrame with aggregated returns and corresponding date columns.
         method="DISCRETE",
         dateColumn="Date")
 
+        println("TEST")
         vars = names(prices)
         nVars = length(vars)
         vars = Symbol.(vars[vars.!=dateColumn])
