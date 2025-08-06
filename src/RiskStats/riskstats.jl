@@ -1,10 +1,14 @@
 module RiskStats
 using Statistics
+using DataFrames
+using Distributions
+using QuadGK
+using StatsBase
 
 # This module is intended to be part of the larger Risk module.
 # Exported functions, types, and constants can be added here.
 
-export ewCovar, expW, missing_cov
+export ewCovar, expW, missing_cov, VaR, ES, aggRisk
 
 """
     ewCovar(X::AbstractMatrix, λ::Real)
@@ -114,6 +118,161 @@ function missing_cov(x; skipMiss=true, fun=cov)
             end
         end
         return out
+    end
+end
+
+
+
+"""
+    VaR(a; alpha=0.05)
+
+Calculates the Value at Risk (VaR) for the given data `a` at the specified confidence level `alpha`.
+
+# Arguments
+- `a`: Array or collection of numerical values representing returns or losses.
+- `alpha`: Confidence level for VaR calculation (default is 0.05, representing 95% confidence).
+
+# Returns
+- The VaR value, which is the quantile of the distribution of `a` at the specified `alpha` level.
+
+# Example
+"""
+function VaR(a; alpha=0.05)
+    x = sort(a)
+    nup = convert(Int64,ceil(size(a,1)*alpha))
+    ndn = convert(Int64,floor(size(a,1)*alpha))
+    v = 0.5*(x[nup]+x[ndn])
+
+    return -v
+end
+
+"""
+    VaR(d::T; alpha=0.05) where T <: UnivariateDistribution
+
+Computes the Value at Risk (VaR) at the specified confidence level `alpha` for a given univariate probability distribution `d`.
+
+# Arguments
+- `d::T`: A univariate probability distribution (subtype of `UnivariateDistribution`).
+- `alpha`: The significance level (default is `0.05`), representing the probability of loss exceeding the VaR.
+
+# Returns
+- The VaR value corresponding to the given confidence level.
+
+# Example
+"""
+function VaR(d::T; alpha=0.05) where T <: UnivariateDistribution
+    -quantile(d,alpha)
+end
+
+"""
+    ES(a; alpha=0.05)
+
+Calculates the Expected Shortfall (ES) at a given significance level `alpha` for the input array `a`.
+
+# Arguments
+- `a`: Array of numerical values representing losses or returns.
+- `alpha`: Significance level (default is 0.05), representing the tail probability for which the ES is computed.
+
+# Returns
+- The expected shortfall, which is the average of losses exceeding the Value-at-Risk (VaR) at the specified `alpha` level.
+
+# Example
+"""
+function ES(a; alpha=0.05)
+    #ReWrite VaR code so that we are not forcing a double sort on a
+    x = sort(a)
+    nup = convert(Int64,ceil(size(a,1)*alpha))
+    ndn = convert(Int64,floor(size(a,1)*alpha))
+    v = 0.5*(x[nup]+x[ndn])
+    
+    es = mean(x[x.<=v])
+    return -es
+end
+
+"""
+    ES(d::T; alpha=0.05) where T <: UnivariateDistribution
+
+Calculates the Expected Shortfall (ES) at the specified significance level `alpha` for a given univariate probability distribution `d`.
+
+# Arguments
+- `d::T`: A univariate probability distribution, subtype of `UnivariateDistribution`.
+- `alpha`: Significance level for ES calculation (default is `0.05`).
+
+# Returns
+- The expected shortfall value at the given `alpha` level.
+
+# Example
+"""
+function ES(d::T; alpha=0.05) where T <: UnivariateDistribution
+    v = VaR(d;alpha=alpha)
+    f(x) = x*pdf(d,x)
+    st = quantile(d,1e-12)
+    return -quadgk(f,st,-v)[1]/alpha
+end
+
+
+#Calculation of Risk Metrics
+"""
+    aggRisk(df, aggLevel::Vector{Symbol})
+
+Aggregates risk statistics in the given DataFrame `df` at the specified aggregation levels.
+
+# Arguments
+- `df`: A `DataFrame` containing risk data to be aggregated.
+- `aggLevel`: A vector of `Symbol`s specifying the columns to group by for aggregation.
+
+# Returns
+- A `DataFrame` with risk statistics aggregated at the specified levels.
+
+# Example
+"""
+function aggRisk(df,aggLevel::Vector{Symbol})
+    gdf = []
+    isFinal = true
+
+    if !isempty(aggLevel)
+        isFinal = false
+        gdf = groupby(df,vcat(aggLevel,[:iteration]))
+
+        agg = combine(gdf,
+            :currentValue => sum => :currentValue,
+            :simulatedValue => sum => :simulatedValue,
+            :pnl => sum => :pnl
+        )
+        
+        gdf = groupby(agg,aggLevel)
+    else
+        gdf = groupby(df,[:iteration])
+
+        gdf = combine(gdf,
+            :currentValue => sum => :currentValue,
+            :simulatedValue => sum => :simulatedValue,
+            :pnl => sum => :pnl
+        )
+    end
+
+    risk = combine(gdf, 
+        :currentValue => (x-> first(x,1)) => :currentValue,
+        :pnl => (x -> VaR(x,alpha=0.05)) => :VaR95,
+        :pnl => (x -> ES(x,alpha=0.05)) => :ES95,
+        :pnl => (x -> VaR(x,alpha=0.01)) => :VaR99,
+        :pnl => (x -> ES(x,alpha=0.01)) => :ES99,
+        :pnl => std => :Standard_Dev,
+        :pnl => (x -> [extrema(x)]) => [:min, :max],
+        :pnl => mean => :mean
+    )
+    risk[!,:VaR95_Pct] =  risk.VaR95 ./ risk.currentValue
+    risk[!,:VaR99_Pct] =  risk.VaR99 ./ risk.currentValue
+    risk[!,:ES95_Pct] =  risk.ES95 ./ risk.currentValue
+    risk[!,:ES99_Pct] =  risk.ES99 ./ risk.currentValue
+
+    if isFinal
+        return risk
+    else
+        n = length(aggLevel)
+        uplevel = aggRisk(df,aggLevel[1:(n-1)])
+        uplevel[!,aggLevel[n]] .= "Total"
+        return append!(risk,uplevel)
     end
 end
 
