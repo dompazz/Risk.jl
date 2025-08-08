@@ -4,12 +4,20 @@ module Risk
 
 include(joinpath(@__DIR__, "Returns", "returns.jl"))
 using .Returns
+export Returns
+export return_accumulate, aggDiscreteReturns, return_calculate
+
 
 include(joinpath(@__DIR__, "RiskStats", "riskstats.jl"))
 using .RiskStats
+export RiskStats
+export ewCovar, expW, missingCov, VaR, ES, aggRisk, nearPSD, highamNearestPSD
 
-export Returns, RiskStats
-# export Returns.return_accumulate, Returns.aggDiscreteReturns, Returns.return_calculate
+include(joinpath(@__DIR__, "Portfolio", "portfolio.jl"))
+using .Portfolio
+export Portfolio
+export BaseHoldingType, HoldingType, pricer, @inherit
+
 
 end
 
