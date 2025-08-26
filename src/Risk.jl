@@ -16,8 +16,10 @@ module Risk
     include(joinpath(@__DIR__, "Portfolio", "portfolio.jl"))
     using .Portfolio
     export Portfolio
-    export BaseHoldingType, HoldingType, pricer, @inherit, State, StateType, InitialState, FwdState, BaseState
-    export PricePortfolio, ReturnType, BaseReturnType, PRICING_CACHE, ResetPricingCache!
+	export BaseHoldingType, HoldingType, pricer, @inherit, State, StateType
+	export InitialState, FwdState, BaseState, HistoricState, States
+	export getInitialState, getFwdStates, getHistoricStates, getFwdStateWithHistory
+	export PricePortfolio, ReturnType, BaseReturnType, PRICING_CACHE, ResetPricingCache!
 
 
 end

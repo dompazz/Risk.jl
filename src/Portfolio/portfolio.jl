@@ -1,74 +1,13 @@
 module Portfolio
 	using Dates
 
-	export BaseHoldingType, HoldingType, pricer, @inherit, State, StateType, InitialState, FwdState, BaseState
+	export BaseHoldingType, HoldingType, pricer, @inherit, State, StateType
+	export InitialState, FwdState, BaseState, HistoricState, States
+	export getInitialState, getFwdStates, getHistoricStates, getFwdStateWithHistory
 	export PricePortfolio, ReturnType, BaseReturnType, PRICING_CACHE, ResetPricingCache!
 
-"""
-    @inherit(name, base, fields)
-
-Macro to create a new struct inheriting fields and types from a base struct.
-
-# Arguments
-- `name`: Symbol. Name of the new struct.
-- `base`: Symbol. Name of the base struct to inherit fields from.
-- `fields`: Expr. Additional fields to add to the new struct.
-
-# Example
-```julia
-@inherit(MyHolding, BaseHoldingType, :(ticker::String, shares::Float64))
-
-@inherit MyHolding BaseHoldingType begin
-	ticker::String
-	shares::Float64
-end
-```
-Creates a struct `MyHolding` with all fields from `BaseHoldingType` plus `ticker` and `shares`.
-"""
-	macro inherit(name, base, fields)
-		base_type = Core.eval(@__MODULE__, base)
-		base_fieldnames = fieldnames(base_type)
-		base_types = [t for t in base_type.types]
-		base_fields = [:($f::$T) for (f, T) in zip(base_fieldnames, base_types)]
-		res = :(struct $name <: $abType end)
-		push!(res.args[end].args, base_fields...)
-		push!(res.args[end].args, fields.args...)
-		return res
-	end
-
-"""
-    @inherit(name, base, abType, fields)
-
-Macro to create a new struct inheriting fields and types from a base struct, specifying an abstract supertype.
-
-# Arguments
-- `name`: Symbol. Name of the new struct.
-- `base`: Symbol. Name of the base struct to inherit fields from.
-- `abType`: Symbol. Abstract supertype for the new struct.
-- `fields`: Expr. Additional fields to add to the new struct.
-
-# Example
-```julia
-@inherit(MyHolding, BaseHoldingType, HoldingType, :(ticker::String, shares::Float64))
-
-@inherit MyHolding BaseHoldingType HoldingType begin
-	ticker::String
-	shares::Float64
-end
-```
-Creates a struct `MyHolding <: HoldingType` with all fields from `BaseHoldingType` plus `ticker` and `shares`.
-	MyHolding <: HoldingType == true
-"""
-	macro inherit(name, base, abType, fields)
-		base_type = Core.eval(@__MODULE__, base)
-		base_fieldnames = fieldnames(base_type)
-		base_types = [t for t in base_type.types]
-		base_fields = [:($f::$T) for (f, T) in zip(base_fieldnames, base_types)]
-		res = :(struct $name <: $abType end)
-		push!(res.args[end].args, base_fields...)
-		push!(res.args[end].args, fields.args...)
-		return res
-	end
+	include(joinpath(@__DIR__,"util.jl"))
+	include(joinpath(@__DIR__,"states.jl"))
 
 	"""
 		HoldingType
@@ -95,40 +34,6 @@ Creates a struct `MyHolding <: HoldingType` with all fields from `BaseHoldingTyp
 		MutableFields::Dict{Symbol, Any}
 	end
 
-	"""
-		State
-
-	An abstract type to be the super type for all market states.
-	"""
-	abstract type State end
-
-	"""
-		StateType
-
-	Enum with different type of market states.
-		InitialState -- The initial state of the market.
-		FwdState -- A forward state of the market.
-	"""
-	@enum StateType InitialState=0 FwdState=1
-
-	"""
-		BaseState
-
-	A base type representing the state of the market at a specific point in time.
-	Use the @import macro to include the fields from this base type in your custom state types.
-
-	#Fields
-		ID::Int64
-		horizon::Int64
-		date::Date
-		stateType::StateType
-	"""
-	struct BaseState <: State
-		ID::Int64
-		horizon::Int64
-		date::Date
-		stateType::StateType
-	end
 
 	"""
 		ReturnType
@@ -183,7 +88,7 @@ Creates a struct `MyHolding <: HoldingType` with all fields from `BaseHoldingTyp
 		end
 		```
 	"""
-	function pricer(state::AbstractArray{T}, holding::H) where {T <: State, H <:HoldingType}
+	function pricer(state::AbstractArray{T}, holding::H, statesIdx::Int) where {T <: State, H <:HoldingType}
 		throw(ErrorException("Generic Holding Type cannot be priced, create an extension and new pricer function"))
 	end
 
@@ -209,12 +114,13 @@ Creates a struct `MyHolding <: HoldingType` with all fields from `BaseHoldingTyp
 		ticker::String
 		shares::Float64
 	end
+	Equity(id, ticker,shares) = Equity("",id,Dict{Symbol, Any}(),ticker,shares) #empty Type and MutableFields constructor
 
 	@inherit MyState BaseState State begin
 		GOOGL::Float64
 		AAPL::Float64
 	end
-	MyState(GOOGL::Float64, AAPL::Float64) = MyState(1, 0, Dates.today(), InitialState, GOOGL, AAPL)
+	MyState(GOOGL::Float64, AAPL::Float64) = MyState(1, 0, Dates.today(), InitialState, 100, 200)
 
 	function pricer(states::AbstractArray{T}, holding::Equity) where {T <: State}
 		# Custom pricing logic for Equity
@@ -223,74 +129,62 @@ Creates a struct `MyHolding <: HoldingType` with all fields from `BaseHoldingTyp
 		return BaseReturnType(StateID=states[1].ID, HoldingID=holding.ID, Price=p*h.shares)
 	end
 
-	portfolio = [Equity("AAPL", 10), Equity("GOOGL", 5)]
+	portfolio = [Equity(1, "AAPL", 10), Equity(2,"GOOGL", 5)]
 	states = [MyState(100,200)]
 	results = PricePortfolio(portfolio, states)
 """
-	function PricePortfolio(portfolio::AbstractArray{T}, states::AbstractArray{S})::Vector{ReturnType} where {T <: HoldingType, S <: State}
+	# function PricePortfolio(portfolio::AbstractArray{T}, states::AbstractArray{S})::Vector{ReturnType} where {T <: HoldingType, S <: State}
+	# 	n = length(portfolio)
+	# 	m = length(states)
+	# 	outVals = Vector{ReturnType}(undef, n*m)
+
+	# 	for i in 1:n
+	# 		@inbounds h = portfolio[i]
+	# 		for j in 1:m
+	# 			@inbounds s = @view states[j:j]
+	# 			@inbounds outVals[m*(i-1)+j] = pricer(s, h)
+	# 		end
+	# 	end
+	# 	# for j in 1:m
+	# 	# 	@inbounds s = @view states[j:j]
+	# 	# 	for i in 1:n
+	# 	# 		@inbounds outVals[(j-1)*n + i] = pricer(s, portfolio[i])
+	# 	# 	end
+	# 	# end
+
+    # 	return outVals
+	# end
+
+	PricePortfolio(portfolio::Vector{T}, states::S) where {T <: HoldingType, S <: State} = PricePortfolio(portfolio,[states])
+	
+	
+	function PricePortfolio(portfolio::AbstractArray{T}, states::States)::Vector{ReturnType} where {T <: HoldingType}
 		n = length(portfolio)
-		outVals = Vector{ReturnType}(undef, n)
+		m = length(states.idxFwdStates) + (ismissing(states.idxInitialState) ? 0 : states.idxInitialState)
+		outVals = Vector{ReturnType}(undef, n*m)
+
+		if ismissing(states.idxInitialState)
+			idx = states.idxFwdStates
+		else
+			idx = vcat(states.idxInitialState, states.idxFwdStates)
+		end
 
 		for i in 1:n
-			h = portfolio[i]
-			outVals[i] = pricer(states, h)
+			@inbounds h = portfolio[i]
+			for j in 1:m
+				# @inbounds s = @view states[j:j]
+				@inbounds id = @view idx[j]
+				@inbounds outVals[m*(i-1)+j] = pricer(states, h, id[1])
+			end
 		end
+		# for j in idx
+		# 	for i in 1:n
+		# 		@inbounds outVals[(j-1)*n + i] = pricer(states, portfolio[i],j)
+		# 	end
+		# end
 
     	return outVals
 	end
 
-	PricePortfolio(portfolio::Vector{T}, states::S) where {T <: HoldingType, S <: State} = PricePortfolio(portfolio,[states])
-
-	"""
-		PRICING_CACHE
-
-	A global dictionary used to store persistent data for each holding across calls to the `pricer` function.
-
-	# Structure
-	- The dictionary is keyed by `Int64` values representing the `ID` of each holding.
-	- Each key maps to a `Dict{Symbol, Any}` that holds any number of key-value pairs for the holding.
-
-	# Purpose
-	- Allows the `pricer` function to maintain and reuse data for each holding across multiple calls.
-	- Useful for caching intermediate calculations, storing state-specific data, or tracking custom metrics.
-
-	# Example
-	```julia
-	# Add data to the cache for a holding with ID 1
-	PRICING_CACHE[1] = Dict(:last_price => 100.0, :volatility => 0.2)
-
-	# Access cached data
-	last_price = PRICING_CACHE[1][:last_price]
-
-	# Clear the cache
-	ResetPricingCache!()
-	```
-"""
-	const PRICING_CACHE = Dict{Int64, Dict{Symbol, Any}}()
-
-	"""
-		ResetPricingCache!()
-	
-	Generic Function to empty and reset the PRICING_CACHE.  Overload if necessary
-
-	# Example
-	```
-	ResetPricingCache!()
-
-	# Create new reset function to prepopulate values for the portfolio
-
-	import Risk.ResetPricingCache!
-	function ResetPricingCache!(holding::AbstractArray{H}) where {H <: HoldingType}
-		empty!(PRICING_CACHE)
-		for h in holding
-			PRICING_CACHE[h.ID] = Dict{Symbol, Any}()
-			PRICING_CACHE[h.ID][:nCalls] = 0
-		end
-	end
-	```
-"""
-	function ResetPricingCache!()
-		empty!(PRICING_CACHE)
-	end
 
 end # module Portfolio
