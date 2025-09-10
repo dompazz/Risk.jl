@@ -14,6 +14,9 @@ Enum with different type of market states.
 """
 @enum StateType InitialState=0 FwdState=1 HistoricState=2
 
+import Base.convert
+Base.convert(::Type{StateType}, ::Missing) = FwdState
+
 """
     BaseState
 

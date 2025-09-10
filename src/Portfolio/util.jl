@@ -64,7 +64,84 @@ Creates a struct `MyHolding <: HoldingType` with all fields from `BaseHoldingTyp
 		return res
 	end
 
-    	"""
+
+"""
+	inherit(name::Symbol, base::Symbol, abType::Symbol, fields::Vector)
+
+Create a new struct type that inherits fields from a base type and adds additional fields.
+
+# Arguments
+- `name::Symbol`: The name of the new struct type to be created
+- `base::Symbol`: The name of the base type from which to inherit fields
+- `abType::Symbol`: The abstract type that the new struct will be a subtype of
+- `fields::Vector`: A vector of mappings `("field_name" => field_type)` specifying additional fields to add
+
+# Returns
+- The newly created struct type
+
+# Description
+This function dynamically generates a new struct type by:
+1. Extracting all field names and types from the specified base type
+2. Combining the base type's fields with the user-specified additional fields
+3. Creating a new struct that is a subtype of the specified abstract type
+4. Evaluating and returning the new struct type
+
+# Example
+```julia
+MyHolding = inherit(:MyState, :BaseState, :State, ["x"=>Float64, "y"=>Int64])
+```
+"""
+
+function inherit(name::Symbol, base::Symbol, abType::Symbol, fields::Vector)
+    base_type = Core.eval(@__MODULE__, base)
+    base_fieldnames = fieldnames(base_type)
+    base_types = [t for t in base_type.types]
+    base_fields = [:($f::$T) for (f, T) in zip(base_fieldnames, base_types)]
+    user_fields = [:( $(Symbol(k))::$T ) for (k, T) in fields]
+
+    res = :(struct $name <: $abType end)
+    push!(res.args[end].args, base_fields...)
+    push!(res.args[end].args, user_fields...)
+    return eval(res)
+end
+
+"""
+    @kwconstructor T
+
+Generate a keyword constructor for struct `T`.
+All fields become keyword arguments, defaulting to `zero(T)` if available,
+otherwise `missing`.
+
+TIP: Override Base.convert(::Type{T}, ::Missing) to change the default for missing values.
+	Override Base.zero(::Type{T}) to change the default for zero values.
+# Example
+```julia
+@kwconstructor MyState
+```
+"""
+macro kwconstructor(name)
+    # `name` is a Symbol passed by the user
+    T = Core.eval(@__MODULE__, name)
+    fnames = fieldnames(T)
+    ftypes = T.types
+
+    syms = [Symbol(f) for f in fnames]
+
+    defaults = [
+        :( try zero($ft) catch; missing end )
+        for ft in ftypes
+    ]
+
+    kwargs = [Expr(:kw, s, d) for (s, d) in zip(syms, defaults)]
+
+    return quote
+        function $(esc(name))(; $(kwargs...))
+            $(esc(name))($(syms...))
+        end
+    end
+end
+
+"""
 		PRICING_CACHE
 
 	A global dictionary used to store persistent data for each holding across calls to the `pricer` function.

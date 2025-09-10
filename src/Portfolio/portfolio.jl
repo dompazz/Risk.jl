@@ -133,58 +133,58 @@ module Portfolio
 	states = [MyState(100,200)]
 	results = PricePortfolio(portfolio, states)
 """
-	# function PricePortfolio(portfolio::AbstractArray{T}, states::AbstractArray{S})::Vector{ReturnType} where {T <: HoldingType, S <: State}
+	function PricePortfolio(portfolio::AbstractArray{T}, states::AbstractArray{S})::Vector{ReturnType} where {T <: HoldingType, S <: State}
+		n = length(portfolio)
+		m = length(states)
+		outVals = Vector{ReturnType}(undef, n*m)
+
+		# Threads.@threads for i in 1:n
+		# 	@inbounds h = portfolio[i]
+		# 	for j in 1:m
+		# 		@inbounds s = @view states[j:j]
+		# 		@inbounds outVals[m*(i-1)+j] = pricer(s, h, 1)
+		# 	end
+		# end
+		Threads.@threads for j in 1:m
+			@inbounds s = @view states[j:j]
+			for i in 1:n
+				@inbounds outVals[(j-1)*n + i] = pricer(s, portfolio[i], 1)
+			end
+		end
+
+    	return outVals
+	end
+
+	PricePortfolio(portfolio::Vector{T}, states::S) where {T <: HoldingType, S <: State} = PricePortfolio(portfolio,[states])
+	
+	
+	# function PricePortfolio(portfolio::AbstractArray{T}, states::States)::Vector{ReturnType} where {T <: HoldingType}
 	# 	n = length(portfolio)
-	# 	m = length(states)
+	# 	m = length(states.idxFwdStates) + (ismissing(states.idxInitialState) ? 0 : 1)
 	# 	outVals = Vector{ReturnType}(undef, n*m)
+
+	# 	if ismissing(states.idxInitialState)
+	# 		idx = states.idxFwdStates
+	# 	else
+	# 		idx = vcat(states.idxInitialState, states.idxFwdStates)
+	# 	end
 
 	# 	for i in 1:n
 	# 		@inbounds h = portfolio[i]
 	# 		for j in 1:m
-	# 			@inbounds s = @view states[j:j]
-	# 			@inbounds outVals[m*(i-1)+j] = pricer(s, h)
+	# 			# @inbounds s = @view states[j:j]
+	# 			# @inbounds id = @view idx[j]
+	# 			@inbounds outVals[m*(i-1)+j] = pricer(states, h, idx[j])
 	# 		end
 	# 	end
-	# 	# for j in 1:m
-	# 	# 	@inbounds s = @view states[j:j]
+	# 	# for j in idx
 	# 	# 	for i in 1:n
-	# 	# 		@inbounds outVals[(j-1)*n + i] = pricer(s, portfolio[i])
+	# 	# 		@inbounds outVals[(j-1)*n + i] = pricer(states, portfolio[i],j)
 	# 	# 	end
 	# 	# end
 
     # 	return outVals
 	# end
-
-	PricePortfolio(portfolio::Vector{T}, states::S) where {T <: HoldingType, S <: State} = PricePortfolio(portfolio,[states])
-	
-	
-	function PricePortfolio(portfolio::AbstractArray{T}, states::States)::Vector{ReturnType} where {T <: HoldingType}
-		n = length(portfolio)
-		m = length(states.idxFwdStates) + (ismissing(states.idxInitialState) ? 0 : states.idxInitialState)
-		outVals = Vector{ReturnType}(undef, n*m)
-
-		if ismissing(states.idxInitialState)
-			idx = states.idxFwdStates
-		else
-			idx = vcat(states.idxInitialState, states.idxFwdStates)
-		end
-
-		for i in 1:n
-			@inbounds h = portfolio[i]
-			for j in 1:m
-				# @inbounds s = @view states[j:j]
-				@inbounds id = @view idx[j]
-				@inbounds outVals[m*(i-1)+j] = pricer(states, h, id[1])
-			end
-		end
-		# for j in idx
-		# 	for i in 1:n
-		# 		@inbounds outVals[(j-1)*n + i] = pricer(states, portfolio[i],j)
-		# 	end
-		# end
-
-    	return outVals
-	end
 
 
 end # module Portfolio
