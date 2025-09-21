@@ -8,7 +8,7 @@ using StatsBase
 # This module is intended to be part of the larger Risk module.
 # Exported functions, types, and constants can be added here.
 
-export ewCovar, expW, missingCov, VaR, ES, aggRisk, nearPSD, highamNearestPSD
+export ewCovar, expW, missingCov, VaR, ES, aggRisk, nearPSD, highamNearestPSD, cubeAggregate
 
 include("covariance.jl")
 
@@ -100,6 +100,97 @@ function ES(d::T; alpha=0.05) where T <: UnivariateDistribution
     st = quantile(d,1e-12)
     return -quadgk(f,st,-v)[1]/alpha
 end
+
+"""
+    cubeAggregate(df::DataFrame; dims=[:dim1, :dim2, :dim3], facts=[:f1,:f2,:f3,:f4,:f5])
+
+Perform OLAP cube-style aggregation on a DataFrame by creating all possible combinations of dimension rollups.
+
+# Arguments
+- `df::DataFrame`: Input DataFrame containing the data to aggregate
+- `dims`: Vector of Symbols specifying the dimension columns to aggregate over (default: `[:dim1, :dim2, :dim3]`)
+- `facts`: Vector of Symbols specifying the fact columns to sum during aggregation (default: `[:f1,:f2,:f3,:f4,:f5]`)
+
+# Returns
+- `DataFrame`: A DataFrame containing all possible aggregation levels, where:
+  - Each row represents a unique combination of dimension values and iteration
+  - Rolled-up dimensions are filled with `missing` values
+  - Fact columns contain summed values for each aggregation level
+  - The `:StateID` column is always preserved as a grouping dimension
+
+# Description
+This function implements OLAP cube aggregation by generating 2^n different aggregation levels, where n is the number of dimensions. For each level, it:
+1. Determines which dimensions to keep and which to roll up using bit manipulation
+2. Groups the data by the kept dimensions plus `:StateID`
+3. Sums the fact columns within each group
+4. Fills rolled-up dimension columns with `missing` values
+5. Maintains consistent column ordering across all aggregation levels
+
+The function uses a binary mask to iterate through all possible combinations of dimensions to keep vs. roll up, creating a complete cube of aggregated data.
+
+# Example
+```julia
+# Sample data
+df = DataFrame(
+    dim1 = ["A", "A", "B", "B", "A", "B"],
+    dim2 = ["X", "Y", "X", "Y", "X", "Y"], 
+    dim3 = ["P", "P", "Q", "Q", "P", "Q"],
+    StateID = [1, 1, 1, 1, 2, 2],
+    f1 = [10, 20, 30, 40, 15, 25],
+    f2 = [5, 10, 15, 20, 7, 12]
+)
+
+# Perform cube aggregation
+result = cubeAggregate(df; dims=[:dim1, :dim2, :dim3], facts=[:f1, :f2])
+
+# Result contains all aggregation levels:
+# - Grand total (all dims missing)
+# - Single dimension aggregations (dim1 only, dim2 only, dim3 only)
+# - Two dimension aggregations (dim1+dim2, dim1+dim3, dim2+dim3)  
+# - Full detail level (all dimensions present)
+```
+
+# Notes
+- The `:StateID` column is automatically included in all grouping operations
+- Rolled-up dimensions are marked with `missing` values to indicate aggregation
+- All fact columns are summed using the `sum` function
+- Column order is preserved as: dimensions, StateID, facts
+"""
+function cubeAggregate(df::DataFrame; dims=[:dim1, :dim2, :dim3], facts=[:f1,:f2,:f3,:f4,:f5])
+    results = DataFrame[]
+    n = length(dims)
+
+    for mask in 0:(2^n - 1)
+        keep_dims = Symbol[]
+        rolled_up = Symbol[]
+
+        for (i, d) in enumerate(dims)
+            if (mask >> (i-1)) & 1 == 1
+                push!(keep_dims, d)   # keep this dimension
+            else
+                push!(rolled_up, d)   # roll this one up
+            end
+        end
+
+        group_keys = vcat(keep_dims, [:StateID])
+
+        gdf = groupby(df, group_keys)
+        agg = combine(gdf, [f => sum => f for f in facts]...)
+
+        # Insert rolled-up columns filled with `missing`
+        for d in rolled_up
+            agg[!, d] .= missing
+        end
+
+        # Ensure consistent column order
+        agg = select!(agg, dims..., :StateID, facts...)
+
+        push!(results, agg)
+    end
+
+    return vcat(results...)
+end
+
 
 
 #Calculation of Risk Metrics

@@ -92,18 +92,19 @@ MyHolding = inherit(:MyState, :BaseState, :State, ["x"=>Float64, "y"=>Int64])
 ```
 """
 
-function inherit(name::Symbol, base::Symbol, abType::Symbol, fields::Vector)
-    base_type = Core.eval(@__MODULE__, base)
-    base_fieldnames = fieldnames(base_type)
-    base_types = [t for t in base_type.types]
-    base_fields = [:($f::$T) for (f, T) in zip(base_fieldnames, base_types)]
-    user_fields = [:( $(Symbol(k))::$T ) for (k, T) in fields]
+	function inherit(name::Symbol, base::Symbol, abType::Symbol, fields::Vector; mod=Main)
+		# caller = Base.@caller_module
+		base_type = Core.eval(mod, base)
+		base_fieldnames = fieldnames(base_type)
+		base_types = [t for t in base_type.types]
+		base_fields = [:($f::$T) for (f, T) in zip(base_fieldnames, base_types)]
+		user_fields = [:( $(Symbol(k))::$T ) for (k, T) in fields]
 
-    res = :(struct $name <: $abType end)
-    push!(res.args[end].args, base_fields...)
-    push!(res.args[end].args, user_fields...)
-    return eval(res)
-end
+		res = :(struct $name <: $abType end)
+		push!(res.args[end].args, base_fields...)
+		push!(res.args[end].args, user_fields...)
+		return Core.eval(mod, res)
+	end
 
 """
     @kwconstructor T
@@ -121,7 +122,7 @@ TIP: Override Base.convert(::Type{T}, ::Missing) to change the default for missi
 """
 macro kwconstructor(name)
     # `name` is a Symbol passed by the user
-    T = Core.eval(@__MODULE__, name)
+    T = Core.eval(Main, name)
     fnames = fieldnames(T)
     ftypes = T.types
 
@@ -191,4 +192,64 @@ end
 """
 	function ResetPricingCache!()
 		empty!(PRICING_CACHE)
+	end
+
+"""
+    structs2DataFrame(structs::Vector)
+
+Convert a vector of structs to a DataFrame.
+
+# Arguments
+- `structs::Vector`: A vector of struct instances. All structs in the vector should have the same type and field structure.
+
+# Returns
+- `DataFrame`: A DataFrame where each column corresponds to a field from the input structs, and each row represents one struct instance. Returns an empty DataFrame if the input vector is empty.
+
+# Description
+This function extracts the property names from the first struct in the vector and uses them as column names for the resulting DataFrame. Each property's values across all structs become the corresponding column data.
+
+# Requirements
+- All structs in the input vector must have the same type and field structure
+- The input vector can be empty (returns empty DataFrame)
+- All field types must be compatible with DataFrame columns
+
+# Example
+```julia
+struct Person
+    name::String
+    age::Int64
+    salary::Float64
+end
+
+people = [
+    Person("Alice", 30, 50000.0),
+    Person("Bob", 25, 45000.0),
+    Person("Carol", 35, 60000.0)
+]
+
+df = structs2DataFrame(people)
+# Results in a 3×3 DataFrame:
+# │ Row │ name   │ age │ salary  │
+# │     │ String │ Int │ Float64 │
+# ├─────┼────────┼─────┼─────────┤
+# │ 1   │ Alice  │ 30  │ 50000.0 │
+# │ 2   │ Bob    │ 25  │ 45000.0 │
+# │ 3   │ Carol  │ 35  │ 60000.0 │
+
+# Empty vector returns empty DataFrame
+empty_df = structs2DataFrame(Person[])  # Returns DataFrame()
+```
+"""
+	function structs2DataFrame(structs::Vector)
+		if isempty(structs)
+			return DataFrame()
+		end
+		
+		# Get property names from first struct
+		props = propertynames(structs[1])
+		
+		# Create named tuple of vectors
+		columns = NamedTuple{props}(tuple([getproperty.(structs, prop) for prop in props]...))
+		
+		return DataFrame(columns)
 	end
