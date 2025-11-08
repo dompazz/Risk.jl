@@ -9,7 +9,7 @@ makedocs(;
     sitename="Risk.jl",
     format=Documenter.HTML(;
         canonical="https://dpazzula@dumac.duke.edu.github.io/Risk.jl",
-        edit_link="master",
+        edit_link="initial",
         assets=String[],
     ),
     pages=[
@@ -19,5 +19,5 @@ makedocs(;
 
 deploydocs(;
     repo="github.com/dpazzula@dumac.duke.edu/Risk.jl",
-    devbranch="master",
+    devbranch="initial",
 )

@@ -1,0 +1,63 @@
+# TODO: Portfolio Simulation & Risk System
+
+1. Portfolio Element Definition
+   - register_holding(df::DataFrame)
+     # Input: DataFrame with columns :name (Symbol), :function (Function), :weight (Float64), etc.
+     # Output: Registered holdings DataFrame for use in simulation and risk calculations.
+   - evaluate_portfolio(market_state, holdings_df::DataFrame)
+     # Input: market_state (Dict or DataFrame), holdings_df (DataFrame of holdings)
+     # Output: Vector or DataFrame of holding returns for the given market state.
+
+2. Portfolio Return & Risk Calculation
+   - simulate_portfolio_returns(market_states, holdings_df::DataFrame)
+     # Input: market_states (Vector or DataFrame of market states), holdings_df
+     # Output: DataFrame of simulated portfolio returns for each market state.
+   - expected_portfolio_return(returns)
+     # Input: Vector or DataFrame of portfolio returns
+     # Output: Expected (mean) portfolio return (Float64 or DataFrame)
+   - portfolio_ES(returns; alpha=0.05, aggLevel=...)
+     # Input: Vector or DataFrame of portfolio returns, alpha (risk level), aggLevel (aggregation columns)
+     # Output: ES risk value(s) (Float64 or DataFrame)
+
+3. Benchmark & Tracking Error
+   - simulate_benchmark_returns(market_states, benchmark_holdings_df::DataFrame)
+     # Input: market_states, benchmark_holdings_df
+     # Output: DataFrame of simulated benchmark returns
+   - tracking_error(portfolio_returns, benchmark_returns; aggLevel=...)
+     # Input: portfolio_returns, benchmark_returns, aggLevel
+     # Output: Tracking error value(s) (Float64 or DataFrame)
+   - tracking_error_ES(portfolio_returns, benchmark_returns; alpha=0.05, aggLevel=...)
+     # Input: portfolio_returns, benchmark_returns, alpha, aggLevel
+     # Output: ES of tracking error (Float64 or DataFrame)
+
+4. Aggregation & Reporting
+   - aggregate_risk_return(returns, aggLevel)
+     # Input: returns (DataFrame), aggLevel (Vector{Symbol})
+     # Output: Aggregated risk/return DataFrame
+   - marginal_ES(returns, holding_returns; alpha=0.05)
+     # Input: portfolio returns, holding returns, alpha
+     # Output: Marginal ES for each holding (Vector or DataFrame)
+   - contribution_to_ES(returns, holding_returns; alpha=0.05)
+     # Input: portfolio returns, holding returns, alpha
+     # Output: Contribution to ES for each holding (Vector or DataFrame)
+   - aggregate_contributions(contributions, aggLevel)
+     # Input: contributions (DataFrame), aggLevel
+     # Output: Aggregated contributions DataFrame
+
+5. User-Defined Risk Metrics
+   - sharpe_ES(returns; risk_func=ES, alpha=0.05)
+     # Input: returns (Vector or DataFrame), risk_func (Function), alpha
+     # Output: Sharpe ratio using ES as risk (Float64 or DataFrame)
+   - contribution_to_sharpe_ES(returns, holding_returns; risk_func=ES, alpha=0.05)
+     # Input: portfolio returns, holding returns, risk_func, alpha
+     # Output: Contribution to Sharpe ratio for each holding (Vector or DataFrame)
+
+6. System Utilities
+   - validate_holding_functions(df::DataFrame)
+     # Input: holdings DataFrame
+     # Output: Validation report (Bool, Vector, or DataFrame)
+   - summarize_portfolio_metrics()
+     # Input: Results from risk/return calculations
+     # Output: Summary report (DataFrame or Dict)
+
+# Existing functions to reuse: ES, aggRisk, VaR, etc.
