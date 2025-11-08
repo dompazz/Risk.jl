@@ -8,7 +8,7 @@ using StatsBase
 # This module is intended to be part of the larger Risk module.
 # Exported functions, types, and constants can be added here.
 
-export ewCovar, expW, missingCov, VaR, ES, aggRisk, nearPSD, highamNearestPSD, cubeAggregate
+export ewCovar, expW, missingCov, missingCov_old, VaR, ES, aggRisk, nearPSD, highamNearestPSD, cubeAggregate
 
 include("covariance.jl")
 

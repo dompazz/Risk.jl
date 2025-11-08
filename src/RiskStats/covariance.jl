@@ -53,25 +53,16 @@ function expW(m,λ)
 end
 
 """
-    missingCov(x; skipMiss=true, fun=cov)
+    missingCov_old(x; skipMiss=true, fun=cov)
 
-Compute the covariance matrix of a DataFrame or matrix `x` that may contain missing values.
-If missing values are present, either skip rows with any missing values (`skipMiss=true`),
-or compute pairwise covariances for each variable pair using only rows where both are present (`skipMiss=false`).
-The function used for covariance calculation can be customized with the `fun` argument (default: `cov`).
-
-# Arguments
-- x: matrix containing data (may include missing values)
-- skipMiss: If true, skip all rows with any missing values; if false, compute pairwise covariances
-- fun: Covariance function to use (default: `cov`), use `cor` for correlation instead.
-
-# Returns
-- Covariance matrix (Array{Float64,2}) or result of `fun(x)` if no missing values
+Original, less-optimized implementation of `missingCov` preserved for testing and comparison.
+This version constructs Sets of missing indices per column and computes pairwise covariances
+by removing missing rows for each pair and calling `fun` on the filtered submatrix.
 """
-function missingCov(x; skipMiss=true, fun=cov)
+function missingCov_old(x; skipMiss=true, fun=cov)
     n,m = size(x)
     nMiss = count.(ismissing, eachcol(x))
-    #nothing missing, just calculate it.
+    # nothing missing, just calculate it.
     if 0==sum(nMiss)
         return fun(x)
     end
@@ -104,6 +95,100 @@ function missingCov(x; skipMiss=true, fun=cov)
                 if i!=j
                     out[j,i] = out[i,j]
                 end
+            end
+        end
+        return out
+    end
+end
+
+"""
+    missingCov(x; skipMiss=true, fun=cov)
+
+Compute the covariance matrix of a DataFrame or matrix `x` that may contain missing values.
+If missing values are present, either skip rows with any missing values (`skipMiss=true`),
+or compute pairwise covariances for each variable pair using only rows where both are present (`skipMiss=false`).
+The function used for covariance calculation can be customized with the `fun` argument (default: `cov`).
+
+# Arguments
+- x: matrix containing data (may include missing values)
+- skipMiss: If true, skip all rows with any missing values; if false, compute pairwise covariances
+- fun: Covariance function to use (default: `cov`), use `cor` for correlation instead.
+
+# Returns
+- Covariance matrix (Array{Float64,2}) or result of `fun(x)` if no missing values
+"""
+function missingCov(x; skipMiss=true, fun=cov)
+    n,m = size(x)
+    nMiss = count.(ismissing, eachcol(x))
+    #nothing missing, just calculate it.
+    if 0==sum(nMiss)
+        return fun(x)
+    end
+    # Create boolean mask for non-missing values per column (BitVector is memory-efficient)
+    nonmiss = [.!ismissing.(view(x, :, j)) for j in 1:m]
+
+    if skipMiss
+        # Skipping any row with a missing value in any column is still easiest by OR-ing masks
+        rows_mask = trues(n)
+        for j in 1:m
+            rows_mask .= rows_mask .& nonmiss[j]
+        end
+        rows = findall(rows_mask)
+        return fun(x[rows, :])
+    else
+        # Pairwise covariance computed with in-place accumulation to avoid allocations.
+        out = Array{Float64,2}(undef, m, m)
+
+        # Fast-path: if user requested a covariance function other than `cov`, fall back to safe method
+        if !(fun === cov)
+            # fallback to original pairwise behavior using fun on the filtered submatrix
+            for i in 1:m
+                for j in 1:i
+                    mask = nonmiss[i] .& nonmiss[j]
+                    rows = findall(mask)
+                    if length(rows) < 2
+                        out[i, j] = NaN
+                    else
+                        out[i, j] = fun(x[rows, [i, j]])[1, 2]
+                    end
+                    out[j, i] = out[i, j]
+                end
+            end
+            return out
+        end
+
+        # When fun===cov we can compute covariance directly without temporary arrays
+        @inbounds for i in 1:m
+            col_i = x[:, i]
+            mask_i = nonmiss[i]
+            for j in 1:i
+                col_j = x[:, j]
+                mask = mask_i .& nonmiss[j]
+                k = count(mask)
+                if k < 2
+                    out[i, j] = NaN
+                    out[j, i] = out[i, j]
+                    continue
+                end
+
+                sx = 0.0
+                sy = 0.0
+                sxy = 0.0
+                # accumulate sums and cross-products without allocations
+                for idx in findall(mask)
+                    v1 = col_i[idx]
+                    v2 = col_j[idx]
+                    sx += v1
+                    sy += v2
+                    sxy += v1 * v2
+                end
+
+                meanx = sx / k
+                meany = sy / k
+                # sample covariance (unbiased): divide by (k-1)
+                covij = (sxy - k * meanx * meany) / (k - 1)
+                out[i, j] = covij
+                out[j, i] = covij
             end
         end
         return out
