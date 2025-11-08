@@ -11,7 +11,7 @@ module Risk
     include(joinpath(@__DIR__, "RiskStats", "riskstats.jl"))
     using .RiskStats
     export RiskStats
-    export ewCovar, expW, missingCov, missingCov_old, VaR, ES, aggRisk, nearPSD, highamNearestPSD, cubeAggregate
+    export ewCovar, expW, missingCov, VaR, ES, aggRisk, nearPSD, highamNearestPSD, cubeAggregate
 
     include(joinpath(@__DIR__, "Portfolio", "portfolio.jl"))
     using .Portfolio
@@ -24,5 +24,10 @@ module Risk
     export structs2DataFrame
 
 
+    include(joinpath(@__DIR__, "Simulation", "simulation.jl"))
+    using .Simulation
+    export Simulation
+    export simulateNormal, simulatePCA
+    
 end
 
