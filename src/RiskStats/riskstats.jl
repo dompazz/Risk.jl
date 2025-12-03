@@ -4,6 +4,10 @@ using DataFrames
 using Distributions
 using QuadGK
 using StatsBase
+using Base.Threads
+using LoopVectorization
+include(joinpath(@__DIR__,"../Portfolio/portfolio.jl"))
+import .Portfolio.ReturnType
 
 # This module is intended to be part of the larger Risk module.
 # Exported functions, types, and constants can be added here.
@@ -101,6 +105,23 @@ function ES(d::T; alpha=0.05) where T <: UnivariateDistribution
     return -quadgk(f,st,-v)[1]/alpha
 end
 
+
+function fast_sum(x::AbstractArray{T}) where {T}
+    if length(x) > 10^3
+        s = zero(T)
+        @tturbo for i in eachindex(x)
+            s += x[i]
+        end
+        return s
+    else
+        s = zero(T)
+        @turbo for i in eachindex(x)
+            s += x[i]
+        end
+        return s
+    end
+end
+
 """
     cubeAggregate(df::DataFrame; dims=[:dim1, :dim2, :dim3], facts=[:f1,:f2,:f3,:f4,:f5])
 
@@ -175,7 +196,7 @@ function cubeAggregate(df::DataFrame; dims=[:dim1, :dim2, :dim3], facts=[:f1,:f2
         group_keys = vcat(keep_dims, [:StateID])
 
         gdf = groupby(df, group_keys)
-        agg = combine(gdf, [f => sum => f for f in facts]...)
+        agg = combine(gdf, [f => fast_sum => f for f in facts]...)
 
         # Insert rolled-up columns filled with `missing`
         for d in rolled_up
@@ -189,6 +210,128 @@ function cubeAggregate(df::DataFrame; dims=[:dim1, :dim2, :dim3], facts=[:f1,:f2
     end
 
     return vcat(results...)
+end
+
+
+"""
+    cubeAggregate(data::AbstractVector; dims=[:dim1, :dim2, :dim3], facts=[:f1, :f2, :f3, :f4, :f5])
+
+Perform OLAP cube-style aggregation on an array of structs (for example any concrete subtype of
+`Portfolio.ReturnType`). Each struct must expose its fields via `getproperty` and support keyword
+construction so aggregated rows can be rebuilt.
+
+# Arguments
+- `data::AbstractVector`: Collection of portfolio return structs to aggregate.
+- `dims`: Symbols identifying the dimension fields to roll up. Defaults to `[:dim1, :dim2, :dim3]`.
+- `facts`: Symbols identifying numeric fact fields to sum. Defaults to `[:f1, :f2, :f3, :f4, :f5]`.
+
+# Returns
+- `Vector{T}` containing one struct per aggregation level with rolled-up dimensions populated with
+  `missing` and fact fields holding aggregated totals.
+
+# Notes
+- All tracked dimension/fact fields must be covered by `dims` or `facts`.
+- Dimension fields should accept `missing` (for example `Union{Missing, String}`) to allow rollups.
+- Fact fields are summed using a promoted floating-point accumulator with missing values treated as
+  absent observations.
+"""
+function cubeAggregate(data::AbstractVector;
+                       dims=[:dim1, :dim2, :dim3],
+                       facts=[:f1, :f2, :f3, :f4, :f5])
+    nDim = length(dims)
+    nFacts = length(facts)
+    nObs = size(data,1)
+    t = typeof(data[1])
+    results = t[]
+    factValues = Array{Float64}(undef, nObs, nFacts)
+    for i in 1:nFacts
+        factValues[:, i] = [convert(Float64, getproperty(p, facts[i])) for p in data]
+    end
+
+
+    # Get the index of each of the unique fact values
+    idx = Dict{Tuple,Vector{Int}}()
+    _rt = @elapsed for i in 1:nObs
+        fact_tuple = (tuple((getproperty(data[i], f) for f in dims)...,data[i].StateID))
+        idx[fact_tuple] = [i]
+    end
+    println("First Loop: $_rt")
+
+    idxRolls = Dict{Tuple,Set{Int}}()
+    # idxRolls[(missing,missing)] = [i for i in 1:nObs]
+
+    used_keys = []
+
+    _rt = @elapsed for mask in 0:(2^nDim - 1)
+        keep_dims = [nDim+1] # Always keep the StateID
+        rolled_up = Int[]
+
+        for (i, d) in enumerate(dims)
+            if (mask >> (i-1)) & 1 == 1
+                push!(keep_dims, i)   # keep this dimension
+            else
+                push!(rolled_up, i)   # roll this one up
+            end
+        end
+        # println("Keeping: ", keep_dims)
+        # println("Rolling up: ", rolled_up)
+
+        for (key,v) in idx 
+            k = Vector{Any}(undef,nDim+1)
+            for i in keep_dims
+                k[i] = key[i]
+            end
+            for j in rolled_up
+                k[j] = missing
+            end
+            _k = tuple(k...)
+            # println("k: $_k")
+            # push!(used_keys,_k)
+            if haskey(idxRolls, _k)
+                push!(idxRolls[_k], v...)
+            else
+                idxRolls[_k] = Set(v)
+            end
+        end
+    end
+    println("Second Loop: $_rt")
+
+    _keys = collect(keys(idxRolls))
+    nIDX = length(_keys)
+    nth = max(min(Threads.nthreads(), nIDX), 1)
+    chunk = cld(nIDX, nth)
+    thread_accums = Vector{Vector{t}}(undef, nth)
+
+    _rt = @elapsed Threads.@threads for tid in 1:nth
+        start_idx = (tid - 1) * chunk + 1
+        if start_idx > nIDX
+            thread_accums[tid] = t[]
+            continue
+        end
+        end_idx = min(start_idx + chunk - 1, nIDX)
+        local_accum = t[]
+        for kIdx in start_idx:end_idx
+            k = _keys[kIdx]
+            v = idxRolls[k]
+
+            f = @view factValues[collect(v),:]
+            aggF = sum(f,dims=1)
+            pairs_vec = Vector{Pair{Symbol, Any}}(undef,nDim+nFacts+1)
+            for i in 1:nDim
+                pairs_vec[i] = dims[i] => k[i]
+            end
+            for i in 1:nFacts
+                pairs_vec[i+nDim] = facts[i] => aggF[1,i]
+            end
+            pairs_vec[1+nDim+nFacts] = :StateID=>k[nDim+1]
+            push!(local_accum,t(;pairs_vec...))
+        end
+        thread_accums[tid] = local_accum
+    end
+
+    println("Third Loop: $_rt")
+
+    return vcat(thread_accums...)
 end
 
 

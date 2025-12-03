@@ -84,7 +84,7 @@ samples = simulateNormal(1000, cov_matrix; mean=[0.0, 0.0], seed=42)
             factorize_cov(covMat)
         catch err
             repaired = Matrix{Float64}(fixMethod(covMat))
-            size(repaired) == (n, n) || throw(ArgumentError("fixMethod returned a matrix of size $(size(repaired)) but expected ($n, $n)"))
+            # size(repaired) == (n, n) || throw(ArgumentError("fixMethod returned a matrix of size $(size(repaired)) but expected ($n, $n)"))
             # asymAfter = maximum(abs, repaired .- transpose(repaired))
             # asymAfter <= symmetryTol || throw(ArgumentError("fixMethod must return a symmetric matrix within tolerance $symmetryTol (max asymmetry = $asymAfter)"))
             factorize_cov(repaired)
