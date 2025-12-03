@@ -24,5 +24,10 @@ module Risk
     export structs2DataFrame
 
 
+    include(joinpath(@__DIR__, "Simulation", "simulation.jl"))
+    using .Simulation
+    export Simulation
+    export simulateNormal, simulatePCA
+    
 end
 

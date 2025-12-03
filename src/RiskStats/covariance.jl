@@ -75,35 +75,71 @@ function missingCov(x; skipMiss=true, fun=cov)
     if 0==sum(nMiss)
         return fun(x)
     end
+    # Create boolean mask for non-missing values per column (BitVector is memory-efficient)
+    nonmiss = [.!ismissing.(view(x, :, j)) for j in 1:m]
 
-    idxMissing = Set.(findall.(ismissing,eachcol(x)))
-    
     if skipMiss
-        #Skipping Missing, get all the rows which have values and calculate the covariance
-        rows = Set([i for i in 1:n])
-        for c in 1:m
-            for rm in idxMissing[c]
-                delete!(rows,rm)
-            end
+        # Skipping any row with a missing value in any column is still easiest by OR-ing masks
+        rows_mask = trues(n)
+        for j in 1:m
+            rows_mask .= rows_mask .& nonmiss[j]
         end
-        rows = sort(collect(rows))
-        return fun(x[rows,:])
+        rows = findall(rows_mask)
+        return fun(x[rows, :])
     else
-        #Pairwise, for each cell, calculate the covariance.
-        out = Array{Float64,2}(undef,m,m)
-        for i in 1:m
-            for j in 1:i
-                rows = Set([i for i in 1:n]) 
-                for c in (i,j)
-                    for rm in idxMissing[c]
-                        delete!(rows,rm)
+        # Pairwise covariance computed with in-place accumulation to avoid allocations.
+        out = Array{Float64,2}(undef, m, m)
+
+        # Fast-path: if user requested a covariance function other than `cov`, fall back to safe method
+        if !(fun === cov)
+            # fallback to original pairwise behavior using fun on the filtered submatrix
+            for i in 1:m
+                for j in 1:i
+                    mask = nonmiss[i] .& nonmiss[j]
+                    rows = findall(mask)
+                    if length(rows) < 2
+                        out[i, j] = NaN
+                    else
+                        out[i, j] = fun(x[rows, [i, j]])[1, 2]
                     end
+                    out[j, i] = out[i, j]
                 end
-                rows = sort(collect(rows))
-                out[i,j] = fun(x[rows,[i,j]])[1,2]
-                if i!=j
-                    out[j,i] = out[i,j]
+            end
+            return out
+        end
+
+        # When fun===cov we can compute covariance directly without temporary arrays
+        @inbounds for i in 1:m
+            col_i = x[:, i]
+            mask_i = nonmiss[i]
+            for j in 1:i
+                col_j = x[:, j]
+                mask = mask_i .& nonmiss[j]
+                k = count(mask)
+                if k < 2
+                    out[i, j] = NaN
+                    out[j, i] = out[i, j]
+                    continue
                 end
+
+                sx = 0.0
+                sy = 0.0
+                sxy = 0.0
+                # accumulate sums and cross-products without allocations
+                for idx in findall(mask)
+                    v1 = col_i[idx]
+                    v2 = col_j[idx]
+                    sx += v1
+                    sy += v2
+                    sxy += v1 * v2
+                end
+
+                meanx = sx / k
+                meany = sy / k
+                # sample covariance (unbiased): divide by (k-1)
+                covij = (sxy - k * meanx * meany) / (k - 1)
+                out[i, j] = covij
+                out[j, i] = covij
             end
         end
         return out

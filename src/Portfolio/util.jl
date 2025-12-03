@@ -240,16 +240,19 @@ df = structs2DataFrame(people)
 empty_df = structs2DataFrame(Person[])  # Returns DataFrame()
 ```
 """
-	function structs2DataFrame(structs::Vector)
-		if isempty(structs)
-			return DataFrame()
-		end
-		
-		# Get property names from first struct
-		props = propertynames(structs[1])
-		
-		# Create named tuple of vectors
-		columns = NamedTuple{props}(tuple([getproperty.(structs, prop) for prop in props]...))
-		
-		return DataFrame(columns)
+function structs2DataFrame(structs::Vector)
+	if isempty(structs)
+		return DataFrame()
 	end
+	
+	props = propertynames(structs[1])
+	types = fieldtypes(typeof(structs[1]))
+	columns = NamedTuple{props}(tuple([Vector{T}(undef, length(structs)) for T in types]...))
+	
+	# Fill using broadcasting for better performance
+	Threads.@threads for i in 1:length(props)
+		@inbounds columns[i] .= getproperty.(structs, props[i])
+	end
+	
+	return DataFrame(columns)
+end
