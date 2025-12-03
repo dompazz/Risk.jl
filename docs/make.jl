@@ -8,7 +8,7 @@ makedocs(;
     authors="Dominic Pazzula",
     sitename="Risk.jl",
     format=Documenter.HTML(;
-        canonical="https://dpazzula@dumac.duke.edu.github.io/Risk.jl",
+        canonical="https://www.github.com/dompazz/Risk.jl",
         edit_link="initial",
         assets=String[],
     ),
@@ -18,6 +18,6 @@ makedocs(;
 )
 
 deploydocs(;
-    repo="github.com/dpazzula@dumac.duke.edu/Risk.jl",
+    repo="github.com/dompazz/Risk.jl",
     devbranch="initial",
 )
